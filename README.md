@@ -82,8 +82,6 @@ The others run without privileges: `cargo run --example interfaces`.
 - Caller input that can't be encoded (over-long or NUL-containing names,
   lists too long for one attribute) is rejected before sending.
 
-More in [`docs/`](docs/README.md).
-
 ## Platform
 
 Little-endian Linux only; other targets fail to compile.

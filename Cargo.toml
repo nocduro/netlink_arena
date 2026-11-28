@@ -9,7 +9,7 @@ readme = "README.md"
 keywords = ["netlink", "rtnetlink", "ethtool", "devlink", "linux"]
 categories = ["network-programming", "os::linux-apis"]
 # Development notes and raw text captures stay in the repository.
-exclude = ["todos.md", "NETLINK_CRATE_DESIGN.md", "allocations.md", "testdata/*.txt"]
+exclude = ["testdata/*.txt"]
 
 [dependencies]
 bumpalo = { version = "3", features = ["collections"] }
