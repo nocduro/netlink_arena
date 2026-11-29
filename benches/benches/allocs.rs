@@ -1,4 +1,4 @@
-// `cargo bench --bench allocs`: heap allocations and arena bytes per case,
+// `cargo bench -p benches --bench allocs`: heap allocations and arena bytes per case,
 // with a fresh arena each time. Deterministic, so a plain diff of two runs'
 // output shows what a change did.
 

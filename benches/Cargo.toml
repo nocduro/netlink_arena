@@ -1,0 +1,19 @@
+[package]
+name = "benches"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Benchmarks for netlink_arena, kept apart so `cargo test` doesn't build criterion"
+
+[dependencies]
+netlink_arena = { path = ".." }
+bumpalo = "3"
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "parse"
+harness = false
+
+[[bench]]
+name = "allocs"
+harness = false

@@ -10,6 +10,7 @@ readme = "README.md"
 keywords = ["netlink", "rtnetlink", "ethtool", "devlink", "linux"]
 categories = ["network-programming", "os::linux-apis"]
 exclude = ["testdata/*.txt"]
+autobenches = false
 
 [package.metadata.docs.rs]
 # Linux-only crate: other targets hit a compile_error!.
@@ -24,13 +25,6 @@ serde = { version = "1", features = ["derive"], optional = true }
 default = []
 serde = ["dep:serde"]
 
-[dev-dependencies]
-criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
-
-[[bench]]
-name = "parse"
-harness = false
-
-[[bench]]
-name = "allocs"
-harness = false
+# Benchmarks live in their own crate so `cargo test` doesn't build criterion.
+[workspace]
+members = ["benches"]

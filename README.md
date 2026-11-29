@@ -99,9 +99,9 @@ Known gaps:
 ## Testing and benchmarks
 
 ```sh
-cargo test                       # fixtures, live read-only kernel tests
-cargo bench --bench parse        # criterion timings over captured replies
-cargo bench --bench allocs       # heap allocations and arena bytes per case
+cargo test                              # fixtures, live read-only kernel tests
+cargo bench -p benches --bench parse    # criterion timings over captured replies
+cargo bench -p benches --bench allocs   # heap allocations and arena bytes per case
 ```
 
 Tests that write to the kernel run in a private network namespace by re-executing the test binary under `unshare -rn`; without unprivileged user namespaces they print why and pass.
@@ -120,7 +120,7 @@ Parsing only: no socket, no kernel time.
 
 On the switch dump that is 7.4× faster than `nlrs` and 32× faster than `netlink-packet-route` 0.34, the parser `rtnetlink` 0.24 uses.
 
-The comparison harness is in a separate repository that isn't published yet; this repository's `cargo bench` times `netlink_arena` alone.
+The comparison harness is in a separate repository that isn't published yet; this repository's benchmarks (`benches/`) time `netlink_arena` alone.
 
 Measured on an AMD Ryzen 7 8745HS, x86_64 musl, rustc 1.96.1, `--release`.
 

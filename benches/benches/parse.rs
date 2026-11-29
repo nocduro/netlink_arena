@@ -1,11 +1,11 @@
-// `cargo bench --bench parse`: time per case. One arena is reset between
+// `cargo bench -p benches --bench parse`: time per case. One arena is reset between
 // iterations, as long-running callers do, so the numbers are parse cost
 // rather than chunk allocation.
 //
 // Compare two versions of the crate with criterion baselines:
-//   cargo bench --bench parse -- --save-baseline before
+//   cargo bench -p benches --bench parse -- --save-baseline before
 //   (change the code)
-//   cargo bench --bench parse -- --baseline before
+//   cargo bench -p benches --bench parse -- --baseline before
 
 mod common;
 
