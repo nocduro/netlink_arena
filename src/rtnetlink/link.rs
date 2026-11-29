@@ -156,6 +156,8 @@ impl LinkInfo<'_> {
 
 /// Result of a full link dump, sorted by interface index, so
 /// [`by_index`](LinkDump::by_index) is an O(log n) binary search.
+#[derive(Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize), serde(transparent))]
 pub struct LinkDump<'a> {
     interfaces: &'a [LinkInfo<'a>],
 }
@@ -166,14 +168,17 @@ impl<'a> LinkDump<'a> {
         self.interfaces
     }
 
+    /// Iterate in interface-index order.
     pub fn iter(&self) -> std::slice::Iter<'a, LinkInfo<'a>> {
         self.interfaces.iter()
     }
 
+    /// Number of entries in the dump.
     pub fn len(&self) -> usize {
         self.interfaces.len()
     }
 
+    /// Whether the dump has no entries.
     pub fn is_empty(&self) -> bool {
         self.interfaces.is_empty()
     }
@@ -518,11 +523,13 @@ pub struct NewLink<'a, K = Generic> {
 
 // Methods available on all NewLink<K>
 impl<'a, K> NewLink<'a, K> {
+    /// Create the link with this MTU instead of the kind's default.
     pub fn mtu(mut self, mtu: u32) -> Self {
         self.mtu = Some(mtu);
         self
     }
 
+    /// Create the link administratively up.
     pub fn up(mut self) -> Self {
         self.up = true;
         self
@@ -564,6 +571,7 @@ impl<'a, K> NewLink<'a, K> {
 }
 
 impl<'a> NewLink<'a, Generic> {
+    /// Start a new link named `name`; choose its kind next.
     pub fn new(name: &'a str) -> Self {
         Self {
             name,
@@ -674,8 +682,7 @@ impl Request for NewLink<'_, Dummy> {
     }
 }
 
-/// No IFLA_VLAN_PROTOCOL is written: the kernel defaults to 802.1Q, which
-/// is the only protocol a management VLAN uses here.
+/// No IFLA_VLAN_PROTOCOL is written, so the kernel uses its default, 802.1Q.
 impl Request for NewLink<'_, Vlan> {
     type Reply<'a> = ();
 
@@ -725,6 +732,8 @@ pub struct SetLink {
 }
 
 impl SetLink {
+    /// Change the link with this index. Nothing changes until a setter
+    /// is called.
     pub fn new(index: u32) -> Self {
         Self {
             index,
@@ -825,6 +834,7 @@ pub struct SetBridge {
 }
 
 impl SetBridge {
+    /// Change the bridge with this index.
     pub fn new(index: u32) -> Self {
         Self {
             index,

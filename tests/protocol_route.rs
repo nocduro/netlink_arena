@@ -8,6 +8,7 @@ use netlink_arena::rtnetlink::route::*;
 // ---- Helpers ----
 
 /// Build a synthetic RTM_NEWROUTE message for an IPv4 route.
+#[allow(clippy::too_many_arguments)] // one argument per route field
 fn build_newroute_v4(
     dst: Option<[u8; 4]>,
     dst_len: u8,

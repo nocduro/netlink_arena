@@ -242,7 +242,7 @@ fn parse_linkmodes_dump_single() {
     assert_eq!(results.as_slice()[0].dev_index, 2);
     assert_eq!(results.as_slice()[0].speed, Some(1000));
     assert_eq!(results.as_slice()[0].duplex, Duplex::Full);
-    assert_eq!(results.as_slice()[0].autoneg, true);
+    assert!(results.as_slice()[0].autoneg);
 }
 
 #[test]
@@ -274,7 +274,7 @@ fn parse_linkmodes_dump_multiple() {
     assert_eq!(results.as_slice()[0].speed, Some(1000));
     assert_eq!(results.as_slice()[1].dev_name, "swp1");
     assert_eq!(results.as_slice()[1].speed, Some(25000));
-    assert_eq!(results.as_slice()[1].autoneg, false);
+    assert!(!results.as_slice()[1].autoneg);
 }
 
 // ---- Parse single-interface get tests ----
@@ -291,7 +291,7 @@ fn parse_linkmodes_get_single() {
     assert_eq!(mode.dev_index, 5);
     assert_eq!(mode.speed, Some(10000));
     assert_eq!(mode.duplex, Duplex::Full);
-    assert_eq!(mode.autoneg, false);
+    assert!(!mode.autoneg);
 }
 
 #[test]

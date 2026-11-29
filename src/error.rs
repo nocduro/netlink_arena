@@ -22,9 +22,9 @@ pub enum Error {
     UnsupportedFamily(u8),
     /// A required attribute was missing from a reply.
     MissingAttribute(&'static str),
-    /// A request carried a value this crate will not encode (e.g.
-    /// `FecMode::Unknown`, which has no kernel bitset name, or an
-    /// interface name longer than 15 bytes). Nothing was sent.
+    /// A request carried a value this crate will not encode (e.g. an
+    /// interface name longer than 15 bytes, or one containing a NUL).
+    /// Nothing was sent.
     InvalidRequest(&'static str),
     /// A send or receive failed.
     Io(std::io::Error),

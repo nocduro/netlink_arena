@@ -131,6 +131,8 @@ pub const RT_TABLE_LOCAL: u32 = 255;
 
 // --- Output type ---
 
+/// One route, from any routing table (see `table`). Returned by
+/// [`DumpRoutes`].
 #[derive(Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct RouteInfo {

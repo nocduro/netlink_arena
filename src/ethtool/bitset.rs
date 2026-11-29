@@ -1,7 +1,7 @@
 // Ethtool bitset attribute parsing.
 //
 // Ethtool uses nested "bitset" attributes for variable-length bitmaps
-// (FEC modes, link modes, features, etc.). The kernel can send two forms:
+// (link modes, features, etc.). The kernel can send two forms:
 //
 // **Verbose (bit-by-bit):** The default for GET replies. Each relevant bit
 // is a nested entry with a u32 index, a human-readable name string, and
@@ -12,15 +12,14 @@
 // sets ETHTOOL_FLAG_COMPACT_BITSETS. The bitmap is a packed array of u32
 // words. Bit names are not included; the caller needs an external mapping.
 //
-// FEC uses verbose form (it maps bit names to typed enums); link modes
-// request compact form (speed mapping is by bit index).
+// Link modes request compact form (speed mapping is by bit index), but
+// verbose replies are still accepted.
 
 use crate::attr::{Attr, Attrs, attrs};
 use crate::error::Error;
 
 // --- Bitset attribute constants (from <linux/ethtool_netlink.h>) ---
 
-const ETHTOOL_A_BITSET_NOMASK: u16 = 1;
 const ETHTOOL_A_BITSET_SIZE: u16 = 2;
 const ETHTOOL_A_BITSET_BITS: u16 = 3;
 const ETHTOOL_A_BITSET_VALUE: u16 = 4;
@@ -35,11 +34,9 @@ const ETHTOOL_A_BITSET_BIT_VALUE: u16 = 3;
 // --- Output type ---
 
 /// A single bit entry parsed from a verbose-form ethtool bitset.
-pub(crate) struct BitEntry<'d> {
+pub(crate) struct BitEntry {
     /// Bit index in the kernel's link mode enum.
     pub index: u32,
-    /// Human-readable bit name from the kernel.
-    pub name: &'d str,
     /// Whether the bit is set.
     pub value: bool,
 }
@@ -90,7 +87,7 @@ pub(crate) struct VerboseBits<'d> {
 }
 
 impl<'d> Iterator for VerboseBits<'d> {
-    type Item = Result<BitEntry<'d>, Error>;
+    type Item = Result<BitEntry, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
         loop {
@@ -143,22 +140,9 @@ pub(crate) fn parse_bitset(data: &[u8]) -> Result<Bitset<'_>, Error> {
     }
 }
 
-/// The verbose bit entries of a bitset attribute payload, whatever else
-/// it carries.
-pub(crate) fn verbose_bits(data: &[u8]) -> Result<VerboseBits<'_>, Error> {
-    let mut bits = attrs(&[]);
-    for a in attrs(data) {
-        let a = a?;
-        if a.ty == ETHTOOL_A_BITSET_BITS {
-            bits = a.nested();
-        }
-    }
-    Ok(VerboseBits { bits })
-}
-
 /// Parse one ETHTOOL_A_BITSET_BITS_BIT entry. `None` when it lacks an
 /// index or a name.
-fn parse_bit(bit: Attr<'_>) -> Result<Option<BitEntry<'_>>, Error> {
+fn parse_bit(bit: Attr<'_>) -> Result<Option<BitEntry>, Error> {
     let mut index = None;
     let mut name = None;
     let mut value = false;
@@ -174,35 +158,10 @@ fn parse_bit(bit: Attr<'_>) -> Result<Option<BitEntry<'_>>, Error> {
     }
     Ok(index
         .zip(name)
-        .map(|(index, name)| BitEntry { index, name, value }))
+        .map(|(index, _name)| BitEntry { index, value }))
 }
 
 // --- Writing ---
-
-/// Write a verbose-form bitset (with NOMASK) into `buf` as a nested attribute.
-///
-/// Uses NOMASK mode: the names listed with value=true are the complete desired
-/// state. The kernel resolves names to bit indices internally.
-///
-/// `nla_type` is the outer attribute (e.g. ETHTOOL_A_FEC_MODES).
-/// `names` is the list of kernel bitset name strings to set.
-pub(crate) fn write_bitset_verbose_nomask(buf: &mut Vec<u8>, nla_type: u16, names: &[&str]) {
-    use crate::netlink::*;
-
-    nested(buf, nla_type, |buf| {
-        // ETHTOOL_A_BITSET_NOMASK — flag attribute, presence means nomask mode
-        write_attr(buf, ETHTOOL_A_BITSET_NOMASK, &[]);
-
-        nested(buf, ETHTOOL_A_BITSET_BITS, |buf| {
-            for name in names {
-                nested(buf, ETHTOOL_A_BITSET_BITS_BIT, |buf| {
-                    write_attr_str(buf, ETHTOOL_A_BITSET_BIT_NAME, name);
-                    write_attr(buf, ETHTOOL_A_BITSET_BIT_VALUE, &[]);
-                });
-            }
-        });
-    });
-}
 
 /// Write a verbose-form bitset addressing bits by index, WITHOUT the
 /// NOMASK flag: the kernel sets exactly the listed bits and preserves

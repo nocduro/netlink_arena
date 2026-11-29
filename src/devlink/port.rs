@@ -90,9 +90,13 @@ impl From<u16> for DevlinkPortFlavour {
 
 // --- Output type ---
 
+/// One devlink port: the physical (or CPU, DSA, virtual) port of a device,
+/// with the netdev it backs and whether it can be split. Returned by
+/// [`DumpDevlinkPorts`] and [`GetDevlinkPort`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct DevlinkPort<'a> {
+    /// The device this port belongs to.
     pub handle: DevlinkHandle<'a>,
     /// Driver-assigned port index; the id split/unsplit requests address.
     pub port_index: u32,

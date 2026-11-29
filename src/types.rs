@@ -53,11 +53,15 @@ impl From<u8> for OperState {
     }
 }
 
+/// Link duplex as ethtool reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub enum Duplex {
+    /// Half duplex.
     Half,
+    /// Full duplex.
     Full,
+    /// Not known, e.g. the link is down.
     Unknown,
 }
 
@@ -71,17 +75,23 @@ impl From<u8> for Duplex {
     }
 }
 
+/// Bridge settings from a bridge link's `IFLA_INFO_DATA`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct BridgeData {
+    /// Whether VLAN filtering is on (`IFLA_BR_VLAN_FILTERING`).
     pub vlan_filtering: bool,
+    /// VLAN EtherType the bridge uses, e.g. `0x8100` for 802.1Q.
     pub vlan_protocol: u16,
 }
 
+/// VLAN settings from a vlan link's `IFLA_INFO_DATA`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct VlanData {
+    /// VLAN id (1-4094).
     pub id: u16,
+    /// VLAN EtherType, e.g. `0x8100` for 802.1Q or `0x88a8` for 802.1ad.
     pub protocol: u16,
 }
 
@@ -118,19 +128,25 @@ pub struct LinkStats {
     // pub rx_otherhost_dropped: u64,
 }
 
+/// Kind-specific data of a link, for the kinds this crate parses.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub enum LinkData {
+    /// A `bridge` link.
     Bridge(BridgeData),
+    /// A `vlan` link.
     Vlan(VlanData),
 }
 
 // --- Bridge VLAN types ---
 
+/// One VLAN on a bridge port: its id and `BRIDGE_VLAN_INFO_*` flags.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct BridgeVlanEntry {
+    /// VLAN id (1-4094).
     pub vid: u16,
+    /// Kernel `BRIDGE_VLAN_INFO_*` bits; see the constants on this type.
     pub flags: u16,
 }
 
@@ -141,7 +157,11 @@ impl BridgeVlanEntry {
     /// directly instead. Note that *deleting* with this flag removes the
     /// VLAN from the bridge device even if other ports still use it.
     pub const MASTER: u16 = 1 << 0;
+    /// Untagged frames arriving on the port are put in this VLAN
+    /// (`BRIDGE_VLAN_INFO_PVID`).
     pub const PVID: u16 = 1 << 1;
+    /// Frames in this VLAN leave the port untagged
+    /// (`BRIDGE_VLAN_INFO_UNTAGGED`).
     pub const UNTAGGED: u16 = 1 << 2;
 
     /// Access-port VLAN: untagged on both ingress (PVID) and egress (UNTAGGED).
@@ -165,10 +185,12 @@ impl BridgeVlanEntry {
         Self { vid, flags: 0 }
     }
 
+    /// Whether [`PVID`](Self::PVID) is set.
     pub fn is_pvid(self) -> bool {
         self.flags & Self::PVID != 0
     }
 
+    /// Whether [`UNTAGGED`](Self::UNTAGGED) is set.
     pub fn is_untagged(self) -> bool {
         self.flags & Self::UNTAGGED != 0
     }

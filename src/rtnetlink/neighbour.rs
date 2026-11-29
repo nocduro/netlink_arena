@@ -98,6 +98,8 @@ pub const NTF_ROUTER: u8 = 0x80;
 
 // --- Output type ---
 
+/// One ARP (IPv4) or NDP (IPv6) neighbour table entry. Returned by
+/// [`DumpNeighbours`] and [`GetNeighbours`].
 #[derive(Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct NeighInfo {
@@ -165,8 +167,9 @@ impl Request for DumpNeighbours {
 /// strict checking (which our sockets enable) the kernel rejects dump
 /// requests with a non-zero header ifindex, and without strict checking
 /// it ignores the field entirely. Still a dump (NLM_F_DUMP) because an
-/// interface can have many neighbours: none is just NLMSG_DONE, no such
-/// interface is ENODEV.
+/// interface can have many neighbours. No neighbours, or no such
+/// interface, is an empty list: the kernel skips entries that don't
+/// match rather than reporting ENODEV.
 ///
 /// ```no_run
 /// # use netlink_arena::rtnetlink::link::GetLink;

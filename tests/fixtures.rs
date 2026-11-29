@@ -143,7 +143,7 @@ fn ethtool_linkmodes_eth0() {
     assert_eq!(eth0.dev_index, 2);
     assert_eq!(eth0.speed, Some(1000)); // 1000Mb/s
     assert_eq!(eth0.duplex, Duplex::Full);
-    assert_eq!(eth0.autoneg, true);
+    assert!(eth0.autoneg);
 }
 
 #[test]
@@ -276,7 +276,7 @@ fn ethtool_single_eth0_by_index() {
     assert_eq!(mode.dev_index, 2);
     assert_eq!(mode.speed, Some(1000));
     assert_eq!(mode.duplex, Duplex::Full);
-    assert_eq!(mode.autoneg, true);
+    assert!(mode.autoneg);
 }
 
 #[test]
@@ -293,5 +293,5 @@ fn ethtool_single_eth0_by_name() {
     assert_eq!(mode.dev_index, 2);
     assert_eq!(mode.speed, Some(1000));
     assert_eq!(mode.duplex, Duplex::Full);
-    assert_eq!(mode.autoneg, true);
+    assert!(mode.autoneg);
 }

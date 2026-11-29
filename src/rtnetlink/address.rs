@@ -92,6 +92,8 @@ pub const RT_SCOPE_HOST: u8 = 254;
 
 // --- Output type ---
 
+/// One IP address on an interface. Returned by [`DumpAddrs`] and
+/// [`GetAddrs`].
 #[derive(Debug, PartialEq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct AddrInfo<'a> {

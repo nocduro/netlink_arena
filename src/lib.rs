@@ -1,7 +1,7 @@
 //! Arena-allocated netlink client for Linux: rtnetlink, ethtool, devlink
 //! and generic netlink over a blocking socket. Replies parse into a
-//! caller-owned `bumpalo` arena, so a dump costs a handful of heap
-//! allocations regardless of its size.
+//! caller-owned `bumpalo` arena, so a dump costs a few heap allocations
+//! (growing logarithmically with its size), not a few per interface.
 //!
 //! Netlink is how programs ask the Linux kernel about its network state
 //! and change it; `ip`, `bridge` and `ethtool` are netlink clients. It
@@ -9,7 +9,7 @@
 //!
 //! - [`rtnetlink`]: interfaces, addresses, routes, neighbours and bridge
 //!   VLANs (what `ip` and `bridge` use).
-//! - [`ethtool`]: per-port speed, duplex, autoneg and FEC (what `ethtool`
+//! - [`ethtool`]: per-port speed, duplex and autoneg (what `ethtool`
 //!   uses).
 //! - [`devlink`]: the device behind the interfaces, used here to split
 //!   and unsplit ports.
@@ -31,14 +31,15 @@
 //!     println!("{} {}", link.index, link.name);
 //! }
 //!
-//! // Change: set eth0's MTU. Needs root.
+//! // Change: set eth0's MTU. Needs CAP_NET_ADMIN or root.
 //! let eth0 = netlink.get(&arena, &GetLink::by_name("eth0"))?.expect("eth0 exists");
 //! netlink.apply(&SetLink::new(eth0.index).mtu(9000))?;
 //! # Ok(())
 //! # }
 //! ```
 //!
-//! An arena is one block of memory, freed all at once when it is dropped.
+//! An arena hands out memory from a few large chunks and frees it all at
+//! once when it is dropped (or reused after [`Bump::reset`]).
 //! Replies borrow from it, so they can't outlive `arena`: copy out what
 //! you need to keep (an index, `name.to_string()`).
 //!
@@ -51,8 +52,9 @@
 //!
 //! Reading: send with [`Netlink::get`]; it needs no privileges. A dump
 //! returns every object of its kind. A get returns one, or `None` if it
-//! doesn't exist; [`GetAddrs`] and [`GetNeighbours`] return the list for
-//! one interface, and fail with ENODEV if there is no such interface.
+//! doesn't exist. [`GetAddrs`] and [`GetNeighbours`] return the list for
+//! one interface; for an interface that doesn't exist, `GetAddrs` fails
+//! with ENODEV and `GetNeighbours` returns an empty list.
 //!
 //! | I want… | Send | `get` returns |
 //! |---|---|---|
@@ -64,7 +66,6 @@
 //! | ARP / NDP neighbours | [`DumpNeighbours`], or [`GetNeighbours`] for one interface | `&[`[`NeighInfo`]`]` |
 //! | bridge VLAN membership | [`DumpBridgeVlans`] | [`BridgeVlanDump`] |
 //! | speed, duplex, autoneg | [`DumpLinkModes`], [`GetLinkModes`] | [`EthtoolLinkModeDump`], `Option<`[`EthtoolLinkMode`]`>` |
-//! | FEC settings | [`DumpFec`], [`GetFec`] | `&[`[`EthtoolFec`]`]`, `Option<`[`EthtoolFec`]`>` |
 //! | devlink devices and ports | [`DumpDevlinkDevices`], [`DumpDevlinkPorts`], [`GetDevlinkPort`] | `&[`[`DevlinkHandle`]`]`, `&[`[`DevlinkPort`]`]`, `Option<`[`DevlinkPort`]`>` |
 //!
 //! Changing: send with [`Netlink::apply`]; it needs root (CAP_NET_ADMIN).
@@ -80,12 +81,11 @@
 //! | delete a link | [`DeleteLink`] |
 //! | add or remove bridge VLANs | [`AddBridgeVlans`], [`DelBridgeVlans`] |
 //! | force a speed or set autoneg advertisement | [`SetLinkModes`] |
-//! | set FEC | [`SetFec::new`] |
 //! | split or unsplit a devlink port | [`SplitPort`], [`UnsplitPort`] |
 //!
 //! Anything else: implement [`Request`] (or
 //! [`GenlCommand`](genetlink::GenlCommand)) for your own struct. The
-//! [examples directory](https://github.com/nocduro/netlink_arena/tree/master/examples)
+//! [examples directory](https://github.com/nocduro/netlink_arena/tree/HEAD/examples)
 //! has complete programs for most rows above.
 //!
 //! [`DumpLinks`]: rtnetlink::link::DumpLinks
@@ -94,7 +94,6 @@
 //! [`RouteInfo`]: rtnetlink::route::RouteInfo
 //! [`NeighInfo`]: rtnetlink::neighbour::NeighInfo
 //! [`EthtoolLinkMode`]: ethtool::link_mode::EthtoolLinkMode
-//! [`EthtoolFec`]: ethtool::fec::EthtoolFec
 //! [`DevlinkHandle`]: devlink::DevlinkHandle
 //! [`DevlinkPort`]: devlink::port::DevlinkPort
 //! [`LinkDump`]: rtnetlink::link::LinkDump
@@ -112,25 +111,24 @@
 //! [`DumpLinkModes`]: ethtool::link_mode::DumpLinkModes
 //! [`GetLinkModes`]: ethtool::link_mode::GetLinkModes
 //! [`EthtoolLinkModeDump`]: ethtool::link_mode::EthtoolLinkModeDump
-//! [`DumpFec`]: ethtool::fec::DumpFec
-//! [`GetFec`]: ethtool::fec::GetFec
 //! [`DumpDevlinkDevices`]: devlink::dev::DumpDevlinkDevices
 //! [`DumpDevlinkPorts`]: devlink::port::DumpDevlinkPorts
 //! [`GetDevlinkPort`]: devlink::port::GetDevlinkPort
-//! [`NewLink::new`]: rtnetlink::link::NewLink
+//! [`NewLink::new`]: rtnetlink::link::NewLink::new
 //! [`SetLink`]: rtnetlink::link::SetLink
 //! [`SetBridge`]: rtnetlink::link::SetBridge
 //! [`DeleteLink`]: rtnetlink::link::DeleteLink
 //! [`AddBridgeVlans`]: rtnetlink::bridge_vlan::AddBridgeVlans
 //! [`DelBridgeVlans`]: rtnetlink::bridge_vlan::DelBridgeVlans
 //! [`SetLinkModes`]: ethtool::link_mode::SetLinkModes
-//! [`SetFec::new`]: ethtool::fec::SetFec
 //! [`SplitPort`]: devlink::port::SplitPort
 //! [`UnsplitPort`]: devlink::port::UnsplitPort
 //!
 //! # Dependencies and features
 //!
-//! The only dependency is [`bumpalo`](https://crates.io/crates/bumpalo).
+//! The only required dependency is
+//! [`bumpalo`](https://crates.io/crates/bumpalo); `serde` is optional (see
+//! below).
 //! The crate makes the socket syscalls itself, so it needs no `libc`
 //! crate or async runtime.
 //!
@@ -149,6 +147,11 @@
 //! fields, and the raw syscall layer in [`sys`] is built around the Linux
 //! `AF_NETLINK` socket interface. Building for any other target is a hard
 //! compile error rather than a silent runtime misbehavior.
+//!
+//! It needs **Linux 4.20 or newer**: [`Netlink::new`] fails if the kernel
+//! rejects `NETLINK_GET_STRICT_CHK`, rather than silently getting
+//! unfiltered dumps. The [`ethtool`] requests need Linux 5.6 or newer,
+//! where ethtool's netlink interface first appeared.
 
 #[cfg(not(all(target_os = "linux", target_endian = "little")))]
 compile_error!("the netlink_arena crate supports little-endian Linux targets only");

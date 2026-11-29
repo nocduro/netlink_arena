@@ -50,15 +50,20 @@ pub const BRIDGE_FLAGS_SELF: u16 = 2;
 
 // --- Output types ---
 
+/// The VLANs configured on one bridge port (or on the bridge itself).
 #[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct BridgeVlanDumpEntry<'a> {
+    /// Interface index of the port or bridge.
     pub index: u32,
+    /// Its VLANs, sorted by VLAN id.
     pub vlans: &'a [BridgeVlanEntry],
 }
 
 /// Result of a bridge VLAN dump, sorted by interface index, so
 /// [`by_index`](BridgeVlanDump::by_index) is an O(log n) binary search.
+#[derive(Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize), serde(transparent))]
 pub struct BridgeVlanDump<'a> {
     entries: &'a [BridgeVlanDumpEntry<'a>],
 }
@@ -69,18 +74,22 @@ impl<'a> BridgeVlanDump<'a> {
         self.entries
     }
 
+    /// Iterate in interface-index order.
     pub fn iter(&self) -> std::slice::Iter<'a, BridgeVlanDumpEntry<'a>> {
         self.entries.iter()
     }
 
+    /// Number of entries in the dump.
     pub fn len(&self) -> usize {
         self.entries.len()
     }
 
+    /// Whether the dump has no entries.
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
     }
 
+    /// The entry for this interface index, if it is in the dump.
     pub fn by_index(&self, index: u32) -> Option<&BridgeVlanDumpEntry<'a>> {
         let pos = self
             .entries

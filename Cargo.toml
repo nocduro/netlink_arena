@@ -2,14 +2,19 @@
 name = "netlink_arena"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.86"
 license = "MIT OR Apache-2.0"
 description = "Arena-allocated netlink client for Linux: rtnetlink, ethtool, devlink and generic netlink"
 repository = "https://github.com/nocduro/netlink_arena"
 readme = "README.md"
 keywords = ["netlink", "rtnetlink", "ethtool", "devlink", "linux"]
 categories = ["network-programming", "os::linux-apis"]
-# Development notes and raw text captures stay in the repository.
 exclude = ["testdata/*.txt"]
+
+[package.metadata.docs.rs]
+# Linux-only crate: other targets hit a compile_error!.
+targets = ["x86_64-unknown-linux-gnu"]
+all-features = true
 
 [dependencies]
 bumpalo = { version = "3", features = ["collections"] }
@@ -17,10 +22,9 @@ serde = { version = "1", features = ["derive"], optional = true }
 
 [features]
 default = []
-serde = ["dep:serde", "bumpalo/serde"]
+serde = ["dep:serde"]
 
 [dev-dependencies]
-# default-features = false drops the plotting backends; numbers only.
 criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 
 [[bench]]

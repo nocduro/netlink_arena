@@ -23,10 +23,12 @@ pub struct Attr<'d> {
 }
 
 impl<'d> Attr<'d> {
+    /// Read a u8.
     pub fn u8(&self) -> Result<u8, Error> {
         attr_u8(self.data)
     }
 
+    /// Read a native-endian u16.
     pub fn u16(&self) -> Result<u16, Error> {
         attr_u16(self.data)
     }
@@ -36,14 +38,17 @@ impl<'d> Attr<'d> {
         attr_u16(self.data).map(u16::from_be)
     }
 
+    /// Read a native-endian u32.
     pub fn u32(&self) -> Result<u32, Error> {
         attr_u32(self.data)
     }
 
+    /// Read a native-endian i32.
     pub fn i32(&self) -> Result<i32, Error> {
         attr_i32(self.data)
     }
 
+    /// Read the first 6 bytes as a MAC address.
     pub fn mac(&self) -> Result<[u8; 6], Error> {
         attr_mac(self.data)
     }

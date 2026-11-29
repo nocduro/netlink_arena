@@ -88,6 +88,8 @@ pub const SPEED_UNKNOWN: u32 = u32::MAX;
 /// Result of a full ethtool linkmodes dump, sorted by interface index, so
 /// [`by_index`](EthtoolLinkModeDump::by_index) is an O(log n) binary
 /// search.
+#[derive(Debug)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize), serde(transparent))]
 pub struct EthtoolLinkModeDump<'a> {
     modes: &'a [EthtoolLinkMode<'a>],
 }
@@ -98,18 +100,22 @@ impl<'a> EthtoolLinkModeDump<'a> {
         self.modes
     }
 
+    /// Iterate in interface-index order.
     pub fn iter(&self) -> std::slice::Iter<'a, EthtoolLinkMode<'a>> {
         self.modes.iter()
     }
 
+    /// Number of entries in the dump.
     pub fn len(&self) -> usize {
         self.modes.len()
     }
 
+    /// Whether the dump has no entries.
     pub fn is_empty(&self) -> bool {
         self.modes.is_empty()
     }
 
+    /// The entry for this interface index, if it is in the dump.
     pub fn by_index(&self, index: u32) -> Option<&EthtoolLinkMode<'a>> {
         let pos = self
             .modes
@@ -128,16 +134,24 @@ impl<'a> IntoIterator for &EthtoolLinkModeDump<'a> {
     }
 }
 
+/// One interface's ethtool link settings: current speed, duplex and
+/// autoneg, and the speeds it supports and advertises. Returned by
+/// [`DumpLinkModes`] and [`GetLinkModes`].
 #[derive(Debug)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct EthtoolLinkMode<'a> {
+    /// Interface name.
     pub dev_name: &'a str,
+    /// Interface index.
     pub dev_index: u32,
     /// Link speed in Mb/s. `None` when the kernel reports [`SPEED_UNKNOWN`]
     /// (e.g. link down) or omits the attribute.
     pub speed: Option<u32>,
+    /// Current duplex; `Unknown` when the link is down.
     pub duplex: Duplex,
+    /// Whether autonegotiation is on.
     pub autoneg: bool,
+    /// Number of lanes in use, if the driver reports it.
     pub lanes: Option<u32>,
     /// Speeds (Mb/s) the device supports, from the OURS bitset mask.
     /// Sorted ascending, deduplicated across lane/media variants.

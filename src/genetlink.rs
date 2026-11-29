@@ -1,5 +1,7 @@
-//! Generic netlink: family resolution (CTRL_CMD_GETFAMILY).
-//! Used to discover the family ID for ethtool before sending ethtool commands.
+//! Generic netlink: the [`GenlCommand`] trait that ethtool and devlink
+//! requests implement, and family resolution (CTRL_CMD_GETFAMILY), which
+//! turns a family name like `"ethtool"` into the id its messages are
+//! sent to.
 
 use std::mem::size_of;
 
@@ -54,11 +56,16 @@ pub const GENL_NAME_MAX: usize = 15;
 /// its reply parses. Every `GenlCommand` is a [`Request`]; the socket
 /// resolves `FAMILY` to an id and caches it.
 pub trait GenlCommand {
+    /// Family name, e.g. `"ethtool"` or `"devlink"`.
     const FAMILY: &'static str;
+    /// Command number within the family.
     const CMD: u8;
+    /// Netlink header flags, e.g. `NLM_F_REQUEST | NLM_F_DUMP`.
     const FLAGS: u16;
+    /// What a successful reply parses into.
     type Reply<'a>;
 
+    /// Write the command's attributes after the generic-netlink header.
     fn attrs(&self, buf: &mut Vec<u8>);
 
     /// Check the command's caller input, as [`Request::validate`] does.

@@ -4,7 +4,6 @@
 use netlink_arena::devlink::DevlinkHandle;
 use netlink_arena::devlink::port::GetDevlinkPort;
 use netlink_arena::error::Error;
-use netlink_arena::ethtool::fec::{FecConfig, GetFec, SetFec};
 use netlink_arena::ethtool::link_mode::{
     ETHTOOL_DEV_NAME_MAX, GetLinkModes, LinkModesConfig, MAX_ADVERTISE_BITS, SetLinkModes,
 };
@@ -119,14 +118,9 @@ fn ethtool_requests_check_names() {
     assert!(rejected(&GetLinkModes {
         target: Target::Name(&over)
     }));
-    assert!(rejected(&GetFec {
+    assert!(rejected(&GetLinkModes {
         target: Target::Name("lo\0junk")
     }));
-    assert!(SetFec::new(&longest, FecConfig::Auto).is_ok());
-    assert!(matches!(
-        SetFec::new(&over, FecConfig::Auto),
-        Err(Error::InvalidRequest(_))
-    ));
 }
 
 #[test]

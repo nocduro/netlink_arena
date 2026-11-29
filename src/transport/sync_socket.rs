@@ -15,8 +15,12 @@ use crate::error::Error;
 use crate::netlink::{NLM_F_MULTI, NLMSG_DONE, NLMSG_HEADER_SIZE, NlMsgHeader, Request, nl_align};
 use crate::sys::*;
 
+/// One blocking netlink socket of one protocol (route or generic), with
+/// reusable send and receive buffers. [`Netlink`](crate::Netlink) owns two
+/// and is what most code should use.
 pub struct NetlinkSocket {
     fd: OwnedFd,
+    /// Buffer requests are written into before sending; reused per request.
     pub send_buf: Vec<u8>,
     recv_buf: Vec<u8>,
     /// Upper bound on how large `recv_buf` may grow while accumulating a single
