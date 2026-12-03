@@ -84,7 +84,7 @@ use netlink_arena::ethtool::link_mode::parse_linkmodes_dump;
 use netlink_arena::genetlink::parse_family_id;
 use netlink_arena::rtnetlink::bridge_vlan::parse_bridge_vlan_dump;
 use netlink_arena::rtnetlink::link::{IFF_UP, parse_link_dump};
-use netlink_arena::types::OperState;
+use netlink_arena::types::{AddrGenMode, OperState};
 
 fn fixture(name: &str) -> Option<Vec<u8>> {
     let path = format!("testdata/{name}");
@@ -133,6 +133,18 @@ fn switch_link_dump_loopback() {
     assert_eq!(lo.oper_state, OperState::Unknown);
     assert!(lo.link_kind.is_none());
     assert!(lo.master_index.is_none());
+}
+
+#[test]
+fn switch_link_dump_addr_gen_mode() {
+    let Some(data) = fixture("switch_link_dump.fixture") else {
+        return;
+    };
+    let arena = Bump::new();
+    let dump = parse_link_dump(&arena, &data).unwrap();
+
+    let swp1 = dump.iter().find(|l| l.name == "swp1").expect("swp1");
+    assert_eq!(swp1.addr_gen_mode, Some(AddrGenMode::Eui64));
 }
 
 #[test]

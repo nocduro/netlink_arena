@@ -9,8 +9,9 @@ use bumpalo::Bump;
 use crate::attr::{Attr, attrs};
 use crate::error::Error;
 use crate::netlink::*;
-use crate::sys::AF_UNSPEC;
+use crate::rtnetlink::bridge_vlan::IFLA_AF_SPEC;
 use crate::sys::ENODEV;
+use crate::sys::{AF_INET6, AF_UNSPEC};
 use crate::types::*;
 
 // --- Kernel structs ---
@@ -93,6 +94,10 @@ pub const IFLA_STATS64: u16 = 23;
 pub const IFLA_INFO_KIND: u16 = 1;
 pub const IFLA_INFO_DATA: u16 = 2;
 
+// --- IPv6 attributes (inside IFLA_AF_SPEC, nested under AF_INET6) ---
+
+pub const IFLA_INET6_ADDR_GEN_MODE: u16 = 8;
+
 // --- Bridge attributes (inside IFLA_INFO_DATA when kind = "bridge") ---
 
 pub const IFLA_BR_FORWARD_DELAY: u16 = 1;
@@ -130,6 +135,9 @@ pub struct LinkInfo<'a> {
     pub oper_state: OperState,
     /// 1 if the link has a carrier (cable in, signal present), 0 if not.
     pub carrier: Option<u8>,
+    /// How the kernel makes the link's IPv6 link-local. `None` when the
+    /// link has no IPv6 state, e.g. an MTU below 1280.
+    pub addr_gen_mode: Option<AddrGenMode>,
     /// Index of the bridge or bond this link is a port of.
     /// [`LinkDump::master_of`] looks it up.
     pub master_index: Option<u32>,
@@ -236,6 +244,7 @@ fn parse_link_message<'a>(
         mac: None,
         oper_state: OperState::Unknown,
         carrier: None,
+        addr_gen_mode: None,
         master_index: None,
         link_index: None,
         link_kind: None,
@@ -253,6 +262,7 @@ fn parse_link_message<'a>(
             IFLA_MASTER => link.master_index = Some(a.u32()?),
             IFLA_LINK => link.link_index = Some(a.u32()?),
             IFLA_STATS64 => link.stats = parse_link_stats64(a.data),
+            IFLA_AF_SPEC => link.addr_gen_mode = parse_addr_gen_mode(a)?,
             IFLA_LINKINFO => {
                 let (kind, data) = parse_linkinfo(a)?;
                 link.link_kind = kind.map(|k| &*arena.alloc_str(k));
@@ -265,6 +275,24 @@ fn parse_link_message<'a>(
     link.mtu = mtu.ok_or(Error::MissingAttribute("IFLA_MTU"))?;
     link.oper_state = OperState::from(oper_state.ok_or(Error::MissingAttribute("IFLA_OPERSTATE"))?);
     Ok(Some(link))
+}
+
+/// The IPv6 address generation mode inside IFLA_AF_SPEC, if the link
+/// has IPv6 state.
+fn parse_addr_gen_mode(af_spec: Attr<'_>) -> Result<Option<AddrGenMode>, Error> {
+    for family in af_spec.nested() {
+        let family = family?;
+        if family.ty != u16::from(AF_INET6) {
+            continue;
+        }
+        for a in family.nested() {
+            let a = a?;
+            if a.ty == IFLA_INET6_ADDR_GEN_MODE {
+                return Ok(Some(AddrGenMode::from(a.u8()?)));
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Parse IFLA_LINKINFO into the link kind and, for bridges and vlans, its
@@ -743,6 +771,7 @@ pub struct SetLink {
     up: Option<bool>,
     mtu: Option<u32>,
     mac: Option<Mac>,
+    addr_gen_mode: Option<AddrGenMode>,
     controller: Option<u32>,
 }
 
@@ -755,6 +784,7 @@ impl SetLink {
             up: None,
             mtu: None,
             mac: None,
+            addr_gen_mode: None,
             controller: None,
         }
     }
@@ -780,6 +810,14 @@ impl SetLink {
     /// Set the MAC.
     pub fn mac(mut self, mac: Mac) -> Self {
         self.mac = Some(mac);
+        self
+    }
+
+    /// Set how the kernel makes the link's IPv6 link-local. The kernel
+    /// uses it the next time the link comes up; an address the link
+    /// already has stays.
+    pub fn addr_gen_mode(mut self, mode: AddrGenMode) -> Self {
+        self.addr_gen_mode = Some(mode);
         self
     }
 
@@ -822,6 +860,14 @@ impl Request for SetLink {
 
             if let Some(mac) = self.mac {
                 write_attr(buf, IFLA_ADDRESS, &mac.0);
+            }
+
+            if let Some(mode) = self.addr_gen_mode {
+                nested(buf, IFLA_AF_SPEC, |buf| {
+                    nested(buf, u16::from(AF_INET6), |buf| {
+                        write_attr_u8(buf, IFLA_INET6_ADDR_GEN_MODE, mode.as_u8());
+                    });
+                });
             }
 
             if let Some(master) = self.controller {

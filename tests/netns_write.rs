@@ -15,10 +15,11 @@ use std::process::Command;
 use bumpalo::Bump;
 use netlink_arena::Netlink;
 use netlink_arena::error::Error;
+use netlink_arena::rtnetlink::address::GetAddrs;
 use netlink_arena::rtnetlink::bridge_vlan::{AddBridgeVlans, DelBridgeVlans, DumpBridgeVlans};
 use netlink_arena::rtnetlink::link::{DeleteLink, DumpLinks, GetLink, NewLink, SetLink};
 use netlink_arena::sys::ENETDOWN;
-use netlink_arena::types::{BridgeVlanEntry, LinkData, Mac, Target};
+use netlink_arena::types::{AddrGenMode, BridgeVlanEntry, LinkData, Mac, Target};
 
 /// Set in the re-exec'd child so it runs the test body instead of spawning
 /// another child. Recursion is impossible by construction, not by detection.
@@ -399,4 +400,39 @@ netns_test! {
         assert_eq!(port.mac, Some(port_mac));
         assert_eq!(bridge.mac, Some(bridge_mac), "bridge keeps its MAC when a port joins");
     }
+}
+
+netns_test! {
+    /// addr_gen_mode reads back, a link set to None before it comes up
+    /// gets no IPv6 link-local, and a link-local the link already has
+    /// stays.
+    fn addr_gen_mode_none_stops_the_link_local(sock) {
+        sock.apply(&NewLink::new("dummy0").dummy()).unwrap();
+        sock.apply(&NewLink::new("dummy1").dummy().up()).unwrap();
+        let arena = Bump::new();
+        let d0 = sock.get(&arena, &GetLink { target: Target::Name("dummy0") }).unwrap().unwrap();
+        let d1 = sock.get(&arena, &GetLink { target: Target::Name("dummy1") }).unwrap().unwrap();
+        assert_eq!(d0.addr_gen_mode, Some(AddrGenMode::Eui64), "kernel default");
+        assert_eq!(addresses(&mut sock, d1.index), 1, "dummy1 came up with one");
+
+        sock.apply(&SetLink::new(d0.index).addr_gen_mode(AddrGenMode::None)).unwrap();
+        sock.apply(&SetLink::new(d0.index).up()).unwrap();
+        sock.apply(&SetLink::new(d1.index).addr_gen_mode(AddrGenMode::None)).unwrap();
+
+        let arena = Bump::new();
+        let d0_after = sock.get(&arena, &GetLink { target: Target::Name("dummy0") }).unwrap().unwrap();
+        assert_eq!(d0_after.addr_gen_mode, Some(AddrGenMode::None));
+        assert_eq!(addresses(&mut sock, d0.index), 0, "came up with mode None");
+        assert_eq!(addresses(&mut sock, d1.index), 1, "existing address stays");
+    }
+}
+
+/// How many addresses the link with this index has.
+fn addresses(sock: &mut Netlink, index: u32) -> usize {
+    let arena = Bump::new();
+    sock.get(&arena, &GetAddrs { index })
+        .unwrap()
+        .iter()
+        .filter(|a| a.index == index)
+        .count()
 }

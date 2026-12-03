@@ -53,6 +53,48 @@ impl From<u8> for OperState {
     }
 }
 
+/// How the kernel makes a link's IPv6 link-local address
+/// (`IN6_ADDR_GEN_MODE_*` in `<linux/if_link.h>`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
+pub enum AddrGenMode {
+    /// From the MAC (EUI-64). The kernel default.
+    Eui64,
+    /// No link-local address.
+    None,
+    /// A stable address from a secret (RFC 7217).
+    StablePrivacy,
+    /// A random address.
+    Random,
+    /// A value this crate doesn't name.
+    Unknown(u8),
+}
+
+impl AddrGenMode {
+    /// The kernel's value for this mode.
+    pub fn as_u8(self) -> u8 {
+        match self {
+            Self::Eui64 => 0,
+            Self::None => 1,
+            Self::StablePrivacy => 2,
+            Self::Random => 3,
+            Self::Unknown(v) => v,
+        }
+    }
+}
+
+impl From<u8> for AddrGenMode {
+    fn from(v: u8) -> Self {
+        match v {
+            0 => Self::Eui64,
+            1 => Self::None,
+            2 => Self::StablePrivacy,
+            3 => Self::Random,
+            v => Self::Unknown(v),
+        }
+    }
+}
+
 /// Link duplex as ethtool reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]

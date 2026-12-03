@@ -2,9 +2,11 @@
 
 use netlink_arena::error::Error;
 use netlink_arena::netlink::*;
+use netlink_arena::rtnetlink::bridge_vlan::IFLA_AF_SPEC;
 use netlink_arena::rtnetlink::link::*;
+use netlink_arena::sys::AF_INET6;
 use netlink_arena::sys::{EEXIST, EINVAL};
-use netlink_arena::types::{Mac, Target};
+use netlink_arena::types::{AddrGenMode, Mac, Target};
 
 // ---- Helper to build a single RTM_NEWLINK message ----
 
@@ -624,6 +626,19 @@ fn set_link_mac() {
 
     let attrs = collect_attrs(&buf[NLMSG_HEADER_SIZE + IFINFOMSG_SIZE..]);
     assert_eq!(find_attr(&attrs, IFLA_ADDRESS), &mac.0);
+}
+
+#[test]
+fn set_link_addr_gen_mode() {
+    let mut buf = Vec::new();
+    SetLink::new(3)
+        .addr_gen_mode(AddrGenMode::None)
+        .write(&mut buf, 5, 0);
+
+    let attrs = collect_attrs(&buf[NLMSG_HEADER_SIZE + IFINFOMSG_SIZE..]);
+    let af_spec = collect_attrs(find_attr(&attrs, IFLA_AF_SPEC));
+    let inet6 = collect_attrs(find_attr(&af_spec, u16::from(AF_INET6)));
+    assert_eq!(find_attr(&inet6, IFLA_INET6_ADDR_GEN_MODE), &[1]);
 }
 
 #[test]
