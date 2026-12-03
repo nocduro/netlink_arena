@@ -18,7 +18,7 @@ use netlink_arena::error::Error;
 use netlink_arena::rtnetlink::bridge_vlan::{AddBridgeVlans, DelBridgeVlans, DumpBridgeVlans};
 use netlink_arena::rtnetlink::link::{DeleteLink, DumpLinks, GetLink, NewLink, SetLink};
 use netlink_arena::sys::ENETDOWN;
-use netlink_arena::types::{BridgeVlanEntry, LinkData, Target};
+use netlink_arena::types::{BridgeVlanEntry, LinkData, Mac, Target};
 
 /// Set in the re-exec'd child so it runs the test body instead of spawning
 /// another child. Recursion is impossible by construction, not by detection.
@@ -371,5 +371,32 @@ netns_test! {
             sock.apply(&NewLink::new("br-test.100").vlan(bridge.index, 100)).is_err(),
             "NLM_F_EXCL must make the second create fail"
         );
+    }
+}
+
+netns_test! {
+    /// A MAC set at create or by SetLink reads back unchanged, and a
+    /// bridge created with a MAC keeps it when a port joins.
+    fn mac_set_at_create_and_by_set_link(sock) {
+        let bridge_mac = Mac([0x02, 0, 0, 0, 0, 0x01]);
+        let port_mac = Mac([0x02, 0, 0, 0, 0, 0x00]);
+        sock.apply(&NewLink::new("br-test").bridge().mac(bridge_mac).up()).unwrap();
+        sock.apply(&NewLink::new("dummy0").dummy()).unwrap();
+
+        let arena = Bump::new();
+        let bridge = sock.get(&arena, &GetLink { target: Target::Name("br-test") }).unwrap().unwrap();
+        let port = sock.get(&arena, &GetLink { target: Target::Name("dummy0") }).unwrap().unwrap();
+        assert_eq!(bridge.mac, Some(bridge_mac));
+
+        // The port's MAC is lower than the bridge's: without an explicit
+        // MAC, the bridge would take it.
+        sock.apply(&SetLink::new(port.index).mac(port_mac)).unwrap();
+        sock.apply(&SetLink::new(port.index).controller(bridge.index)).unwrap();
+
+        let arena = Bump::new();
+        let bridge = sock.get(&arena, &GetLink { target: Target::Name("br-test") }).unwrap().unwrap();
+        let port = sock.get(&arena, &GetLink { target: Target::Name("dummy0") }).unwrap().unwrap();
+        assert_eq!(port.mac, Some(port_mac));
+        assert_eq!(bridge.mac, Some(bridge_mac), "bridge keeps its MAC when a port joins");
     }
 }

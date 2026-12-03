@@ -617,6 +617,26 @@ fn set_link_mtu() {
 }
 
 #[test]
+fn set_link_mac() {
+    let mac = Mac([0x02, 0, 0, 0, 0, 0x01]);
+    let mut buf = Vec::new();
+    SetLink::new(3).mac(mac).write(&mut buf, 5, 0);
+
+    let attrs = collect_attrs(&buf[NLMSG_HEADER_SIZE + IFINFOMSG_SIZE..]);
+    assert_eq!(find_attr(&attrs, IFLA_ADDRESS), &mac.0);
+}
+
+#[test]
+fn new_link_mac_survives_the_kind_transition() {
+    let mac = Mac([0x02, 0, 0, 0, 0, 0x01]);
+    let mut buf = Vec::new();
+    NewLink::new("br0").mac(mac).bridge().write(&mut buf, 1, 0);
+
+    let attrs = collect_attrs(&buf[NLMSG_HEADER_SIZE + IFINFOMSG_SIZE..]);
+    assert_eq!(find_attr(&attrs, IFLA_ADDRESS), &mac.0);
+}
+
+#[test]
 fn build_link_delete_request_valid() {
     let mut buf = Vec::new();
     DeleteLink { index: 10 }.write(&mut buf, 6, 0);

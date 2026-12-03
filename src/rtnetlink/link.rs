@@ -493,8 +493,8 @@ pub struct Vlan {
 
 /// Create a link. Pick its kind with [`bridge`](Self::bridge),
 /// [`dummy`](Self::dummy) or [`vlan`](Self::vlan); `apply` doesn't accept
-/// a `NewLink` until it has one. [`mtu`](Self::mtu) and [`up`](Self::up)
-/// work on every kind.
+/// a `NewLink` until it has one. [`mtu`](Self::mtu), [`mac`](Self::mac)
+/// and [`up`](Self::up) work on every kind.
 ///
 /// ```no_run
 /// # use netlink_arena::rtnetlink::link::{GetLink, NewLink, SetLink};
@@ -517,6 +517,7 @@ pub struct Vlan {
 pub struct NewLink<'a, K = Generic> {
     name: &'a str,
     mtu: Option<u32>,
+    mac: Option<Mac>,
     up: bool,
     kind: K,
 }
@@ -526,6 +527,12 @@ impl<'a, K> NewLink<'a, K> {
     /// Create the link with this MTU instead of the kind's default.
     pub fn mtu(mut self, mtu: u32) -> Self {
         self.mtu = Some(mtu);
+        self
+    }
+
+    /// Create the link with this MAC instead of the kind's default.
+    pub fn mac(mut self, mac: Mac) -> Self {
+        self.mac = Some(mac);
         self
     }
 
@@ -550,6 +557,9 @@ impl<'a, K> NewLink<'a, K> {
         write_attr_str(buf, IFLA_IFNAME, self.name);
         if let Some(mtu) = self.mtu {
             write_attr_u32(buf, IFLA_MTU, mtu);
+        }
+        if let Some(mac) = self.mac {
+            write_attr(buf, IFLA_ADDRESS, &mac.0);
         }
     }
 
@@ -576,6 +586,7 @@ impl<'a> NewLink<'a, Generic> {
         Self {
             name,
             mtu: None,
+            mac: None,
             up: false,
             kind: Generic,
         }
@@ -588,6 +599,7 @@ impl<'a> NewLink<'a, Generic> {
         NewLink {
             name: self.name,
             mtu: self.mtu,
+            mac: self.mac,
             up: self.up,
             kind: Bridge {
                 vlan_filtering: None,
@@ -602,6 +614,7 @@ impl<'a> NewLink<'a, Generic> {
         NewLink {
             name: self.name,
             mtu: self.mtu,
+            mac: self.mac,
             up: self.up,
             kind: Dummy,
         }
@@ -620,6 +633,7 @@ impl<'a> NewLink<'a, Generic> {
         NewLink {
             name: self.name,
             mtu: self.mtu,
+            mac: self.mac,
             up: self.up,
             kind: Vlan {
                 parent: parent_index,
@@ -728,6 +742,7 @@ pub struct SetLink {
     index: u32,
     up: Option<bool>,
     mtu: Option<u32>,
+    mac: Option<Mac>,
     controller: Option<u32>,
 }
 
@@ -739,6 +754,7 @@ impl SetLink {
             index,
             up: None,
             mtu: None,
+            mac: None,
             controller: None,
         }
     }
@@ -758,6 +774,12 @@ impl SetLink {
     /// Set the MTU.
     pub fn mtu(mut self, mtu: u32) -> Self {
         self.mtu = Some(mtu);
+        self
+    }
+
+    /// Set the MAC.
+    pub fn mac(mut self, mac: Mac) -> Self {
+        self.mac = Some(mac);
         self
     }
 
@@ -796,6 +818,10 @@ impl Request for SetLink {
 
             if let Some(mtu) = self.mtu {
                 write_attr_u32(buf, IFLA_MTU, mtu);
+            }
+
+            if let Some(mac) = self.mac {
+                write_attr(buf, IFLA_ADDRESS, &mac.0);
             }
 
             if let Some(master) = self.controller {
