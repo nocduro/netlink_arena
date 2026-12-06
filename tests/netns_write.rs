@@ -431,6 +431,29 @@ netns_test! {
 }
 
 netns_test! {
+    /// ipv6_disabled follows the sysctl, and is None once an MTU below
+    /// 1280 takes the link's IPv6 state away.
+    fn ipv6_disabled_follows_the_sysctl(sock) {
+        let index = dummy(&mut sock);
+        let read = |sock: &mut Netlink| {
+            let arena = Bump::new();
+            let link = sock.get(&arena, &GetLink { target: Target::Index(index) }).unwrap().unwrap();
+            (link.ipv6_disabled, link.addr_gen_mode.is_some())
+        };
+        assert_eq!(read(&mut sock), (Some(false), true), "kernel default");
+
+        let sysctl = "/proc/sys/net/ipv6/conf/dummy0/disable_ipv6";
+        std::fs::write(sysctl, "1").unwrap();
+        assert_eq!(read(&mut sock), (Some(true), true));
+        std::fs::write(sysctl, "0").unwrap();
+        assert_eq!(read(&mut sock), (Some(false), true));
+
+        sock.apply(&SetLink::new(index).mtu(1000)).unwrap();
+        assert_eq!(read(&mut sock), (None, false));
+    }
+}
+
+netns_test! {
     fn ipv4_address_round_trip(sock) {
         let index = dummy(&mut sock);
         let address = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));

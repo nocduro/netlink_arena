@@ -4,7 +4,7 @@ use netlink_arena::error::Error;
 use netlink_arena::netlink::*;
 use netlink_arena::rtnetlink::bridge_vlan::IFLA_AF_SPEC;
 use netlink_arena::rtnetlink::link::*;
-use netlink_arena::sys::AF_INET6;
+use netlink_arena::sys::{AF_INET, AF_INET6};
 use netlink_arena::sys::{EEXIST, EINVAL};
 use netlink_arena::types::{AddrGenMode, Mac, Target};
 
@@ -639,6 +639,105 @@ fn set_link_addr_gen_mode() {
     let af_spec = collect_attrs(find_attr(&attrs, IFLA_AF_SPEC));
     let inet6 = collect_attrs(find_attr(&af_spec, u16::from(AF_INET6)));
     assert_eq!(find_attr(&inet6, IFLA_INET6_ADDR_GEN_MODE), &[1]);
+}
+
+// ---- IPv6 state inside IFLA_AF_SPEC ----
+
+/// An address family and a writer for its nest's attributes.
+type Family<'a> = (u8, &'a dyn Fn(&mut Vec<u8>));
+
+/// One link whose IFLA_AF_SPEC holds `families`, parsed through the dump
+/// parser.
+fn link_with_af_spec(families: &[Family<'_>]) -> (Option<AddrGenMode>, Option<bool>) {
+    let mut buf = Vec::new();
+    let msg_offset = write_header(&mut buf, RTM_NEWLINK, 0, 1);
+    IfInfoMsg {
+        family: 0,
+        _pad: 0,
+        r#type: 0,
+        index: 4,
+        flags: 0,
+        change: 0,
+    }
+    .write_to(&mut buf);
+    write_attr_str(&mut buf, IFLA_IFNAME, "swp1");
+    write_attr_u32(&mut buf, IFLA_MTU, 1500);
+    write_attr_u8(&mut buf, IFLA_OPERSTATE, 6);
+    nested(&mut buf, IFLA_AF_SPEC, |buf| {
+        for (family, body) in families {
+            nested(buf, u16::from(*family), |buf| body(buf));
+        }
+    });
+    patch_length(&mut buf, msg_offset);
+    let buf = with_done(buf);
+
+    let arena = bumpalo::Bump::new();
+    let dump = parse_link_dump(&arena, &buf).unwrap();
+    let link = &dump.as_slice()[0];
+    (link.addr_gen_mode, link.ipv6_disabled)
+}
+
+/// IFLA_INET6_CONF with `len` entries, `disable_ipv6` set to `disabled`.
+fn inet6_conf(buf: &mut Vec<u8>, len: usize, disabled: i32) {
+    let mut conf = vec![0i32; len];
+    if let Some(entry) = conf.get_mut(DEVCONF_DISABLE_IPV6) {
+        *entry = disabled;
+    }
+    let bytes: Vec<u8> = conf.iter().flat_map(|v| v.to_ne_bytes()).collect();
+    write_attr(buf, IFLA_INET6_CONF, &bytes);
+}
+
+fn gen_mode_none(buf: &mut Vec<u8>) {
+    write_attr_u8(buf, IFLA_INET6_ADDR_GEN_MODE, AddrGenMode::None.as_u8());
+}
+
+#[test]
+fn parse_link_ipv6_disabled() {
+    // 60 entries is what kernel 7.3 sends; the kernel stores any value
+    // written to the sysctl, and nonzero is off.
+    for (value, disabled) in [(0, false), (1, true), (2, true)] {
+        let conf = move |buf: &mut Vec<u8>| inet6_conf(buf, 60, value);
+        assert_eq!(
+            link_with_af_spec(&[(AF_INET6, &conf)]),
+            (None, Some(disabled)),
+            "disable_ipv6 = {value}"
+        );
+    }
+}
+
+#[test]
+fn parse_link_ipv6_conf_too_short_is_none() {
+    // 26 entries end just before disable_ipv6.
+    let conf = |buf: &mut Vec<u8>| inet6_conf(buf, DEVCONF_DISABLE_IPV6, 1);
+    assert_eq!(link_with_af_spec(&[(AF_INET6, &conf)]), (None, None));
+    // 27 is just enough.
+    let conf = |buf: &mut Vec<u8>| inet6_conf(buf, DEVCONF_DISABLE_IPV6 + 1, 1);
+    assert_eq!(link_with_af_spec(&[(AF_INET6, &conf)]), (None, Some(true)));
+}
+
+#[test]
+fn parse_link_without_ipv6_state() {
+    // An MTU below 1280 drops the AF_INET6 nest; other families remain.
+    let inet = |buf: &mut Vec<u8>| write_attr(buf, 1, &[0u8; 4]);
+    assert_eq!(link_with_af_spec(&[(AF_INET, &inet)]), (None, None));
+}
+
+#[test]
+fn parse_link_ipv6_conf_beside_addr_gen_mode() {
+    let conf_first = |buf: &mut Vec<u8>| {
+        inet6_conf(buf, 60, 1);
+        gen_mode_none(buf);
+    };
+    let mode_first = |buf: &mut Vec<u8>| {
+        gen_mode_none(buf);
+        inet6_conf(buf, 60, 1);
+    };
+    for body in [&conf_first as &dyn Fn(&mut Vec<u8>), &mode_first] {
+        assert_eq!(
+            link_with_af_spec(&[(AF_INET, &|_: &mut Vec<u8>| {}), (AF_INET6, body)]),
+            (Some(AddrGenMode::None), Some(true))
+        );
+    }
 }
 
 #[test]

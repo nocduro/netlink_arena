@@ -96,7 +96,12 @@ pub const IFLA_INFO_DATA: u16 = 2;
 
 // --- IPv6 attributes (inside IFLA_AF_SPEC, nested under AF_INET6) ---
 
+pub const IFLA_INET6_CONF: u16 = 2;
 pub const IFLA_INET6_ADDR_GEN_MODE: u16 = 8;
+
+/// Index of `disable_ipv6` in IFLA_INET6_CONF's array of i32, one per
+/// DEVCONF_* in `<linux/ipv6.h>`.
+pub const DEVCONF_DISABLE_IPV6: usize = 26;
 
 // --- Bridge attributes (inside IFLA_INFO_DATA when kind = "bridge") ---
 
@@ -138,6 +143,10 @@ pub struct LinkInfo<'a> {
     /// How the kernel makes the link's IPv6 link-local. `None` when the
     /// link has no IPv6 state, e.g. an MTU below 1280.
     pub addr_gen_mode: Option<AddrGenMode>,
+    /// Whether IPv6 is off on the link (the sysctl
+    /// `net.ipv6.conf.<link>.disable_ipv6`). `None` when the link has no
+    /// IPv6 state, e.g. an MTU below 1280.
+    pub ipv6_disabled: Option<bool>,
     /// Index of the bridge or bond this link is a port of.
     /// [`LinkDump::master_of`] looks it up.
     pub master_index: Option<u32>,
@@ -245,6 +254,7 @@ fn parse_link_message<'a>(
         oper_state: OperState::Unknown,
         carrier: None,
         addr_gen_mode: None,
+        ipv6_disabled: None,
         master_index: None,
         link_index: None,
         link_kind: None,
@@ -262,7 +272,9 @@ fn parse_link_message<'a>(
             IFLA_MASTER => link.master_index = Some(a.u32()?),
             IFLA_LINK => link.link_index = Some(a.u32()?),
             IFLA_STATS64 => link.stats = parse_link_stats64(a.data),
-            IFLA_AF_SPEC => link.addr_gen_mode = parse_addr_gen_mode(a)?,
+            IFLA_AF_SPEC => {
+                (link.addr_gen_mode, link.ipv6_disabled) = parse_af_inet6(a)?;
+            }
             IFLA_LINKINFO => {
                 let (kind, data) = parse_linkinfo(a)?;
                 link.link_kind = kind.map(|k| &*arena.alloc_str(k));
@@ -277,9 +289,11 @@ fn parse_link_message<'a>(
     Ok(Some(link))
 }
 
-/// The IPv6 address generation mode inside IFLA_AF_SPEC, if the link
-/// has IPv6 state.
-fn parse_addr_gen_mode(af_spec: Attr<'_>) -> Result<Option<AddrGenMode>, Error> {
+/// The address generation mode and `disable_ipv6` from IFLA_AF_SPEC's
+/// AF_INET6 nest; both `None` if the link has no IPv6 state.
+fn parse_af_inet6(af_spec: Attr<'_>) -> Result<(Option<AddrGenMode>, Option<bool>), Error> {
+    let mut addr_gen_mode = None;
+    let mut disabled = None;
     for family in af_spec.nested() {
         let family = family?;
         if family.ty != u16::from(AF_INET6) {
@@ -287,12 +301,20 @@ fn parse_addr_gen_mode(af_spec: Attr<'_>) -> Result<Option<AddrGenMode>, Error> 
         }
         for a in family.nested() {
             let a = a?;
-            if a.ty == IFLA_INET6_ADDR_GEN_MODE {
-                return Ok(Some(AddrGenMode::from(a.u8()?)));
+            match a.ty {
+                IFLA_INET6_ADDR_GEN_MODE => addr_gen_mode = Some(AddrGenMode::from(a.u8()?)),
+                IFLA_INET6_CONF => {
+                    let at = DEVCONF_DISABLE_IPV6 * 4;
+                    disabled = a
+                        .data
+                        .get(at..at + 4)
+                        .map(|b| i32::from_ne_bytes([b[0], b[1], b[2], b[3]]) != 0);
+                }
+                _ => {}
             }
         }
     }
-    Ok(None)
+    Ok((addr_gen_mode, disabled))
 }
 
 /// Parse IFLA_LINKINFO into the link kind and, for bridges and vlans, its

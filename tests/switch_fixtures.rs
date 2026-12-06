@@ -148,6 +148,18 @@ fn switch_link_dump_addr_gen_mode() {
 }
 
 #[test]
+fn switch_link_dump_ipv6_disabled() {
+    let Some(data) = fixture("switch_link_dump.fixture") else {
+        return;
+    };
+    let arena = Bump::new();
+    let dump = parse_link_dump(&arena, &data).unwrap();
+
+    let swp1 = dump.iter().find(|l| l.name == "swp1").expect("swp1");
+    assert_eq!(swp1.ipv6_disabled, Some(false));
+}
+
+#[test]
 fn switch_link_dump_bridge() {
     let Some(data) = fixture("switch_link_dump.fixture") else {
         return;
