@@ -12,6 +12,7 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::Command;
+use std::time::{Duration, Instant};
 
 use bumpalo::Bump;
 use netlink_arena::Netlink;
@@ -191,18 +192,25 @@ netns_test! {
             other => panic!("expected a netlink errno, got {other:?}"),
         }
 
-        // Bringing the parent up brings the vlan up, unprompted.
+        // Bringing the parent up brings the vlan up, unprompted. Wait for
+        // it: kernel 7.3 does this from deferred work.
         sock.apply(&SetLink::new(bridge.index).up()).unwrap();
-        let arena = Bump::new();
-        let vlan = sock
-            .get(&arena, &GetLink { target: Target::Name("br-test.42") })
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            vlan.flags & IFF_UP,
-            IFF_UP,
-            "the kernel ups a vlan when its lower device comes up"
-        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            let arena = Bump::new();
+            let vlan = sock
+                .get(&arena, &GetLink { target: Target::Name("br-test.42") })
+                .unwrap()
+                .unwrap();
+            if vlan.flags & IFF_UP == IFF_UP {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the kernel ups a vlan when its lower device comes up"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 }
 
