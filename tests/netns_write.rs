@@ -10,15 +10,18 @@
 // test prints why and passes — a CI environment without them should not fail
 // the build, but it must say so rather than look like it ran.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::Command;
 
 use bumpalo::Bump;
 use netlink_arena::Netlink;
 use netlink_arena::error::Error;
-use netlink_arena::rtnetlink::address::GetAddrs;
+use netlink_arena::rtnetlink::address::{
+    DeleteAddr, GetAddrs, IFA_F_SECONDARY, NewAddr, RT_SCOPE_HOST,
+};
 use netlink_arena::rtnetlink::bridge_vlan::{AddBridgeVlans, DelBridgeVlans, DumpBridgeVlans};
 use netlink_arena::rtnetlink::link::{DeleteLink, DumpLinks, GetLink, NewLink, SetLink};
-use netlink_arena::sys::ENETDOWN;
+use netlink_arena::sys::{EADDRNOTAVAIL, EEXIST, ENETDOWN};
 use netlink_arena::types::{AddrGenMode, BridgeVlanEntry, LinkData, Mac, Target};
 
 /// Set in the re-exec'd child so it runs the test body instead of spawning
@@ -425,6 +428,193 @@ netns_test! {
         assert_eq!(addresses(&mut sock, d0.index), 0, "came up with mode None");
         assert_eq!(addresses(&mut sock, d1.index), 1, "existing address stays");
     }
+}
+
+netns_test! {
+    fn ipv4_address_round_trip(sock) {
+        let index = dummy(&mut sock);
+        let address = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        sock.apply(&NewAddr::new(index, address, 24)).unwrap();
+
+        let arena = Bump::new();
+        let addrs = sock.get(&arena, &GetAddrs { index }).unwrap();
+        assert_eq!(addrs.len(), 1, "{addrs:?}");
+        let a = &addrs[0];
+        assert_eq!(a.family, 2);
+        assert_eq!(a.prefix_len, 24);
+        assert_eq!(a.index, index);
+        assert_eq!(a.local, Some(address));
+        assert_eq!(a.address, Some(address));
+        assert_eq!(a.broadcast, None, "no broadcast unless asked for");
+
+        sock.apply(&DeleteAddr { index, address, prefix_len: 24 }).unwrap();
+        assert_eq!(addrs_of(&mut sock, index), vec![]);
+    }
+}
+
+netns_test! {
+    fn ipv6_address_round_trip(sock) {
+        let index = dummy(&mut sock);
+        let address = IpAddr::V6("2001:db8::1".parse::<Ipv6Addr>().unwrap());
+        sock.apply(&NewAddr::new(index, address, 64)).unwrap();
+
+        let arena = Bump::new();
+        let addrs = sock.get(&arena, &GetAddrs { index }).unwrap();
+        assert_eq!(addrs.len(), 1, "{addrs:?}");
+        let a = &addrs[0];
+        assert_eq!(a.family, 10);
+        assert_eq!(a.prefix_len, 64);
+        assert_eq!(a.address, Some(address));
+        assert_eq!(a.local, None, "IPv6 without a peer has no IFA_LOCAL");
+
+        sock.apply(&DeleteAddr { index, address, prefix_len: 64 }).unwrap();
+        assert_eq!(addrs_of(&mut sock, index), vec![]);
+    }
+}
+
+netns_test! {
+    /// Adding an existing address is EEXIST and leaves it in place.
+    fn duplicate_address_add_is_eexist(sock) {
+        let index = dummy(&mut sock);
+        let v4 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let v6 = IpAddr::V6("2001:db8::1".parse::<Ipv6Addr>().unwrap());
+        for (address, prefix_len) in [(v4, 24), (v6, 64)] {
+            sock.apply(&NewAddr::new(index, address, prefix_len)).unwrap();
+            let err = sock
+                .apply(&NewAddr::new(index, address, prefix_len))
+                .expect_err("second add of the same address must fail");
+            assert_eq!(err.errno(), Some(EEXIST), "{address}: {err:?}");
+        }
+        assert_eq!(addrs_of(&mut sock, index), vec![(v4, 24), (v6, 64)]);
+    }
+}
+
+netns_test! {
+    /// Deleting at the wrong prefix length, or an absent address, is
+    /// EADDRNOTAVAIL.
+    fn delete_address_needs_the_prefix_len(sock) {
+        let index = dummy(&mut sock);
+        let v4 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let v6 = IpAddr::V6("2001:db8::1".parse::<Ipv6Addr>().unwrap());
+        for (address, prefix_len, wrong) in [(v4, 24, 16), (v6, 64, 48)] {
+            sock.apply(&NewAddr::new(index, address, prefix_len)).unwrap();
+            let err = sock
+                .apply(&DeleteAddr { index, address, prefix_len: wrong })
+                .expect_err("delete with the wrong prefix length must fail");
+            assert_eq!(err.errno(), Some(EADDRNOTAVAIL), "{address}/{wrong}: {err:?}");
+        }
+        assert_eq!(addrs_of(&mut sock, index), vec![(v4, 24), (v6, 64)]);
+
+        let absent_v4 = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 99));
+        let absent_v6 = IpAddr::V6("2001:db8::99".parse::<Ipv6Addr>().unwrap());
+        for (address, prefix_len) in [(absent_v4, 24), (absent_v6, 64)] {
+            let err = sock
+                .apply(&DeleteAddr { index, address, prefix_len })
+                .expect_err("deleting an address the interface lacks must fail");
+            assert_eq!(err.errno(), Some(EADDRNOTAVAIL), "{address}: {err:?}");
+        }
+    }
+}
+
+netns_test! {
+    /// 127.0.0.2/8 on `lo` needs host scope; universe scope is EINVAL.
+    fn ipv4_loopback_address_on_lo(sock) {
+        let arena = Bump::new();
+        let lo = sock.get(&arena, &GetLink { target: Target::Name("lo") }).unwrap().unwrap();
+        // Bringing lo up gives it 127.0.0.1/8.
+        sock.apply(&SetLink::new(lo.index).up()).unwrap();
+
+        let address = IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2));
+        sock.apply(&NewAddr::new(lo.index, address, 8)).unwrap();
+
+        let arena = Bump::new();
+        let addrs = sock.get(&arena, &GetAddrs { index: lo.index }).unwrap();
+        let a = addrs
+            .iter()
+            .find(|a| a.local == Some(address))
+            .unwrap_or_else(|| panic!("127.0.0.2 not on lo: {addrs:?}"));
+        assert_eq!(a.scope, RT_SCOPE_HOST);
+        assert_eq!(a.flags & IFA_F_SECONDARY, IFA_F_SECONDARY, "same subnet as 127.0.0.1/8");
+
+        sock.apply(&DeleteAddr { index: lo.index, address, prefix_len: 8 }).unwrap();
+        let arena = Bump::new();
+        let addrs = sock.get(&arena, &GetAddrs { index: lo.index }).unwrap();
+        assert!(addrs.iter().all(|a| a.local != Some(address)), "{addrs:?}");
+    }
+}
+
+netns_test! {
+    /// A secondary goes with its primary. IPv4 allows the same address at
+    /// another prefix length; IPv6 doesn't.
+    fn ipv4_secondaries_and_prefix_lengths(sock) {
+        // The netns inherits the host's setting, which systemd turns on.
+        for conf in ["all", "default"] {
+            let path = format!("/proc/sys/net/ipv4/conf/{conf}/promote_secondaries");
+            std::fs::write(&path, "0").unwrap_or_else(|e| panic!("{path}: {e}"));
+        }
+
+        let index = dummy(&mut sock);
+        let primary = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 1));
+        let secondary = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 2));
+        sock.apply(&NewAddr::new(index, primary, 24)).unwrap();
+        sock.apply(&NewAddr::new(index, secondary, 24)).unwrap();
+        sock.apply(&NewAddr::new(index, primary, 16)).unwrap();
+
+        let arena = Bump::new();
+        let addrs = sock.get(&arena, &GetAddrs { index }).unwrap();
+        let flags_of = |address, prefix_len| {
+            addrs
+                .iter()
+                .find(|a| a.local == Some(address) && a.prefix_len == prefix_len)
+                .unwrap_or_else(|| panic!("{address}/{prefix_len} missing: {addrs:?}"))
+                .flags
+        };
+        assert_eq!(flags_of(primary, 24) & IFA_F_SECONDARY, 0);
+        assert_eq!(flags_of(secondary, 24) & IFA_F_SECONDARY, IFA_F_SECONDARY);
+        assert_eq!(flags_of(primary, 16) & IFA_F_SECONDARY, 0, "its own subnet");
+
+        sock.apply(&DeleteAddr { index, address: primary, prefix_len: 24 }).unwrap();
+        assert_eq!(
+            addrs_of(&mut sock, index),
+            vec![(primary, 16)],
+            "the /24 secondary goes with its primary"
+        );
+
+        let v6 = IpAddr::V6("2001:db8::1".parse::<Ipv6Addr>().unwrap());
+        sock.apply(&NewAddr::new(index, v6, 64)).unwrap();
+        let err = sock
+            .apply(&NewAddr::new(index, v6, 48))
+            .expect_err("IPv6 allows an address once per interface");
+        assert_eq!(err.errno(), Some(EEXIST), "{err:?}");
+    }
+}
+
+/// Create a dummy link, left down, and return its index.
+fn dummy(sock: &mut Netlink) -> u32 {
+    sock.apply(&NewLink::new("dummy0").dummy()).unwrap();
+    let arena = Bump::new();
+    sock.get(
+        &arena,
+        &GetLink {
+            target: Target::Name("dummy0"),
+        },
+    )
+    .unwrap()
+    .expect("dummy exists after create")
+    .index
+}
+
+/// The link's (address, prefix length) pairs, sorted.
+fn addrs_of(sock: &mut Netlink, index: u32) -> Vec<(IpAddr, u8)> {
+    let arena = Bump::new();
+    let mut addrs: Vec<_> = sock
+        .get(&arena, &GetAddrs { index })
+        .unwrap()
+        .iter()
+        .map(|a| (a.local.or(a.address).expect("an address"), a.prefix_len))
+        .collect();
+    addrs.sort();
+    addrs
 }
 
 /// How many addresses the link with this index has.

@@ -51,7 +51,8 @@ fn main() -> Result<(), netlink_arena::error::Error> {
   links; set admin state, MTU and master; set bridge VLAN filtering;
   delete. Parses stats64, link kind, and bridge / vlan kind data.
 - Bridge VLANs: dump; add and delete on a port or on the bridge itself.
-- Addresses and neighbours: dump, or dump one interface by index.
+- Addresses: dump, or dump one interface by index; add and delete.
+- Neighbours: dump, or dump one interface by index.
 - Routes: dump.
 
 **ethtool** (generic netlink)

@@ -1,6 +1,7 @@
 //! IP addresses: [`DumpAddrs`] for every interface, [`GetAddrs`] for one.
 //! Each address is one [`AddrInfo`], so an interface with several
-//! addresses appears several times.
+//! addresses appears several times. Add one with [`NewAddr`], remove one
+//! with [`DeleteAddr`].
 
 // Each RTM_NEWADDR message contains an IfAddrMsg header followed by
 // attributes describing one IP address assignment. A dump returns one
@@ -15,7 +16,7 @@ use bumpalo::Bump;
 use crate::attr::attrs;
 use crate::error::Error;
 use crate::netlink::*;
-use crate::sys::AF_UNSPEC;
+use crate::sys::{AF_INET, AF_INET6, AF_UNSPEC};
 
 // --- Kernel struct ---
 
@@ -206,6 +207,177 @@ impl Request for GetAddrs {
     fn parse<'a>(arena: &'a Bump, reply: &[u8]) -> Result<&'a [AddrInfo<'a>], Error> {
         parse_addr_dump(arena, reply)
     }
+}
+
+// --- Write support: add and remove addresses ---
+
+/// RTM_NEWADDR: add `address/prefix_len` to an interface, like
+/// `ip addr add`. Fails with EEXIST if the interface already has it.
+///
+/// A new IPv6 address is tentative until duplicate address detection
+/// finishes, except on interfaces without ARP (dummy, loopback).
+///
+/// ```no_run
+/// # use std::net::Ipv4Addr;
+/// # use netlink_arena::rtnetlink::address::NewAddr;
+/// # use netlink_arena::rtnetlink::link::GetLink;
+/// # use netlink_arena::{Bump, Netlink};
+/// # let mut netlink = Netlink::new()?;
+/// # let arena = Bump::new();
+/// let br0 = netlink.get(&arena, &GetLink::by_name("br0"))?.expect("br0 exists");
+/// netlink.apply(&NewAddr::new(br0.index, Ipv4Addr::new(192, 0, 2, 1), 24))?;
+/// # Ok::<(), netlink_arena::error::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct NewAddr {
+    index: u32,
+    address: IpAddr,
+    prefix_len: u8,
+}
+
+impl NewAddr {
+    /// `prefix_len` is at most 32 for IPv4, 128 for IPv6.
+    pub fn new(index: u32, address: impl Into<IpAddr>, prefix_len: u8) -> Self {
+        Self {
+            index,
+            address: address.into(),
+            prefix_len,
+        }
+    }
+}
+
+impl Request for NewAddr {
+    type Reply<'a> = ();
+
+    fn validate(&self) -> Result<(), Error> {
+        check_prefix_len(self.address, self.prefix_len)
+    }
+
+    fn write(&self, buf: &mut Vec<u8>, seq: u32, _family_id: u16) {
+        // As NewLink. The kernel returns EEXIST even without EXCL.
+        write_addr_request(
+            buf,
+            RTM_NEWADDR,
+            NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL,
+            seq,
+            self.index,
+            self.address,
+            self.prefix_len,
+        );
+    }
+
+    fn parse(_: &Bump, reply: &[u8]) -> Result<(), Error> {
+        parse_ack(reply)
+    }
+}
+
+/// RTM_DELADDR: remove `address/prefix_len` from an interface, like
+/// `ip addr del`. Fails with EADDRNOTAVAIL if the interface doesn't have
+/// it at that prefix length.
+///
+/// Deleting a primary IPv4 address also deletes its secondaries, unless
+/// the `promote_secondaries` sysctl is on.
+///
+/// ```no_run
+/// # use std::net::Ipv4Addr;
+/// # use netlink_arena::rtnetlink::address::DeleteAddr;
+/// # use netlink_arena::rtnetlink::link::GetLink;
+/// # use netlink_arena::{Bump, Netlink};
+/// # let mut netlink = Netlink::new()?;
+/// # let arena = Bump::new();
+/// let br0 = netlink.get(&arena, &GetLink::by_name("br0"))?.expect("br0 exists");
+/// netlink.apply(&DeleteAddr {
+///     index: br0.index,
+///     address: Ipv4Addr::new(192, 0, 2, 1).into(),
+///     prefix_len: 24,
+/// })?;
+/// # Ok::<(), netlink_arena::error::Error>(())
+/// ```
+#[derive(Debug)]
+pub struct DeleteAddr {
+    pub index: u32,
+    pub address: IpAddr,
+    pub prefix_len: u8,
+}
+
+impl Request for DeleteAddr {
+    type Reply<'a> = ();
+
+    fn validate(&self) -> Result<(), Error> {
+        check_prefix_len(self.address, self.prefix_len)
+    }
+
+    fn write(&self, buf: &mut Vec<u8>, seq: u32, _family_id: u16) {
+        write_addr_request(
+            buf,
+            RTM_DELADDR,
+            NLM_F_REQUEST | NLM_F_ACK,
+            seq,
+            self.index,
+            self.address,
+            self.prefix_len,
+        );
+    }
+
+    fn parse(_: &Bump, reply: &[u8]) -> Result<(), Error> {
+        parse_ack(reply)
+    }
+}
+
+/// Reject a prefix longer than the address before the kernel does.
+fn check_prefix_len(address: IpAddr, prefix_len: u8) -> Result<(), Error> {
+    match address {
+        IpAddr::V4(_) if prefix_len > 32 => {
+            Err(Error::InvalidRequest("IPv4 prefix length over 32"))
+        }
+        IpAddr::V6(_) if prefix_len > 128 => {
+            Err(Error::InvalidRequest("IPv6 prefix length over 128"))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn default_scope(address: IpAddr) -> u8 {
+    match address {
+        IpAddr::V4(a) if a.is_loopback() => RT_SCOPE_HOST,
+        _ => RT_SCOPE_UNIVERSE,
+    }
+}
+
+/// Shared body: the address as both IFA_LOCAL and IFA_ADDRESS (no peer).
+fn write_addr_request(
+    buf: &mut Vec<u8>,
+    msg_type: u16,
+    flags: u16,
+    seq: u32,
+    index: u32,
+    address: IpAddr,
+    prefix_len: u8,
+) {
+    let mut bytes = [0u8; 16];
+    let (family, len) = match address {
+        IpAddr::V4(a) => {
+            bytes[..4].copy_from_slice(&a.octets());
+            (AF_INET, 4)
+        }
+        IpAddr::V6(a) => {
+            bytes = a.octets();
+            (AF_INET6, 16)
+        }
+    };
+    let octets = &bytes[..len];
+    message(buf, msg_type, flags, seq, |buf| {
+        IfAddrMsg {
+            family,
+            prefix_len,
+            flags: 0,
+            scope: default_scope(address),
+            index,
+        }
+        .write_to(buf);
+        write_attr(buf, IFA_LOCAL, octets);
+        write_attr(buf, IFA_ADDRESS, octets);
+    });
 }
 
 // --- Parsing ---

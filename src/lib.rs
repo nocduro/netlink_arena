@@ -79,6 +79,7 @@
 //! | add a link to a bridge, or remove it | [`SetLink`] with `.controller(bridge)` or `.nomaster()` |
 //! | turn bridge VLAN filtering on or off | [`SetBridge`] |
 //! | delete a link | [`DeleteLink`] |
+//! | add or remove an IP address | [`NewAddr`], [`DeleteAddr`] |
 //! | add or remove bridge VLANs | [`AddBridgeVlans`], [`DelBridgeVlans`] |
 //! | force a speed or set autoneg advertisement | [`SetLinkModes`] |
 //! | split or unsplit a devlink port | [`SplitPort`], [`UnsplitPort`] |
@@ -118,6 +119,8 @@
 //! [`SetLink`]: rtnetlink::link::SetLink
 //! [`SetBridge`]: rtnetlink::link::SetBridge
 //! [`DeleteLink`]: rtnetlink::link::DeleteLink
+//! [`NewAddr`]: rtnetlink::address::NewAddr
+//! [`DeleteAddr`]: rtnetlink::address::DeleteAddr
 //! [`AddBridgeVlans`]: rtnetlink::bridge_vlan::AddBridgeVlans
 //! [`DelBridgeVlans`]: rtnetlink::bridge_vlan::DelBridgeVlans
 //! [`SetLinkModes`]: ethtool::link_mode::SetLinkModes

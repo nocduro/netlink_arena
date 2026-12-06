@@ -103,6 +103,131 @@ fn build_addr_dump_by_index_request_sets_index() {
     assert_eq!(msg.index, 42);
 }
 
+/// The (type, payload) of each attribute after the IfAddrMsg.
+fn addr_request_attrs(buf: &[u8]) -> Vec<(u16, Vec<u8>)> {
+    netlink_arena::attr::attrs(&buf[NLMSG_HEADER_SIZE + IFADDRMSG_SIZE..])
+        .map(|a| {
+            let a = a.unwrap();
+            (a.ty, a.data.to_vec())
+        })
+        .collect()
+}
+
+#[test]
+fn build_new_addr_v4_request() {
+    let mut buf = Vec::new();
+    NewAddr::new(7, Ipv4Addr::new(192, 0, 2, 1), 24).write(&mut buf, 3, 0);
+
+    let hdr = NlMsgHeader::read_from(&buf).unwrap();
+    assert_eq!(hdr.len as usize, buf.len());
+    assert_eq!(hdr.r#type, RTM_NEWADDR);
+    assert_eq!(
+        hdr.flags,
+        NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL
+    );
+    assert_eq!(hdr.seq, 3);
+
+    let msg = IfAddrMsg::read_from(&buf[NLMSG_HEADER_SIZE..]).unwrap();
+    assert_eq!(msg.family, 2); // AF_INET
+    assert_eq!(msg.prefix_len, 24);
+    assert_eq!(msg.flags, 0);
+    assert_eq!(msg.scope, RT_SCOPE_UNIVERSE);
+    assert_eq!(msg.index, 7);
+
+    assert_eq!(
+        addr_request_attrs(&buf),
+        vec![
+            (IFA_LOCAL, vec![192, 0, 2, 1]),
+            (IFA_ADDRESS, vec![192, 0, 2, 1]),
+        ]
+    );
+}
+
+#[test]
+fn build_new_addr_v6_request() {
+    let addr: Ipv6Addr = "2001:db8::1".parse().unwrap();
+    let mut buf = Vec::new();
+    NewAddr::new(9, addr, 64).write(&mut buf, 4, 0);
+
+    let hdr = NlMsgHeader::read_from(&buf).unwrap();
+    assert_eq!(hdr.len as usize, buf.len());
+    assert_eq!(hdr.r#type, RTM_NEWADDR);
+    assert_eq!(
+        hdr.flags,
+        NLM_F_REQUEST | NLM_F_ACK | NLM_F_CREATE | NLM_F_EXCL
+    );
+
+    let msg = IfAddrMsg::read_from(&buf[NLMSG_HEADER_SIZE..]).unwrap();
+    assert_eq!(msg.family, 10); // AF_INET6
+    assert_eq!(msg.prefix_len, 64);
+    assert_eq!(msg.flags, 0);
+    // The kernel ignores IPv6 scope.
+    assert_eq!(msg.scope, RT_SCOPE_UNIVERSE);
+    assert_eq!(msg.index, 9);
+
+    assert_eq!(
+        addr_request_attrs(&buf),
+        vec![
+            (IFA_LOCAL, addr.octets().to_vec()),
+            (IFA_ADDRESS, addr.octets().to_vec()),
+        ]
+    );
+}
+
+#[test]
+fn build_new_addr_ipv4_loopback_is_host_scope() {
+    for (address, scope) in [
+        (Ipv4Addr::new(127, 0, 0, 2), RT_SCOPE_HOST),
+        (Ipv4Addr::new(127, 255, 255, 254), RT_SCOPE_HOST),
+        (Ipv4Addr::new(128, 0, 0, 1), RT_SCOPE_UNIVERSE),
+    ] {
+        let mut buf = Vec::new();
+        NewAddr::new(1, address, 8).write(&mut buf, 1, 0);
+        let msg = IfAddrMsg::read_from(&buf[NLMSG_HEADER_SIZE..]).unwrap();
+        assert_eq!(msg.scope, scope, "{address}");
+    }
+    // IPv6 loopback isn't special-cased.
+    let mut buf = Vec::new();
+    NewAddr::new(1, Ipv6Addr::LOCALHOST, 128).write(&mut buf, 1, 0);
+    let msg = IfAddrMsg::read_from(&buf[NLMSG_HEADER_SIZE..]).unwrap();
+    assert_eq!(msg.scope, RT_SCOPE_UNIVERSE);
+}
+
+#[test]
+fn build_delete_addr_request_has_the_new_addr_body() {
+    for (address, prefix_len) in [
+        (IpAddr::V4(Ipv4Addr::new(10, 0, 0, 1)), 16),
+        (IpAddr::V4(Ipv4Addr::new(127, 0, 0, 2)), 8),
+        (
+            IpAddr::V6(Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1)),
+            64,
+        ),
+    ] {
+        let mut new = Vec::new();
+        NewAddr::new(5, address, prefix_len).write(&mut new, 8, 0);
+        let mut del = Vec::new();
+        DeleteAddr {
+            index: 5,
+            address,
+            prefix_len,
+        }
+        .write(&mut del, 8, 0);
+
+        let hdr = NlMsgHeader::read_from(&del).unwrap();
+        assert_eq!(hdr.len as usize, del.len());
+        assert_eq!(hdr.r#type, RTM_DELADDR);
+        // No CREATE / EXCL: those mean something only to a NEW.
+        assert_eq!(hdr.flags, NLM_F_REQUEST | NLM_F_ACK);
+
+        // Everything after the header is the same.
+        assert_eq!(
+            new[NLMSG_HEADER_SIZE..],
+            del[NLMSG_HEADER_SIZE..],
+            "{address}"
+        );
+    }
+}
+
 // ---- Parse tests ----
 
 #[test]

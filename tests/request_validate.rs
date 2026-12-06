@@ -1,6 +1,8 @@
 // Request::validate: caller input the writers cannot encode is rejected
 // before write, and input at each limit writes without panicking.
 
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
 use netlink_arena::devlink::DevlinkHandle;
 use netlink_arena::devlink::port::GetDevlinkPort;
 use netlink_arena::error::Error;
@@ -9,6 +11,7 @@ use netlink_arena::ethtool::link_mode::{
 };
 use netlink_arena::genetlink::ResolveFamily;
 use netlink_arena::netlink::*;
+use netlink_arena::rtnetlink::address::{DeleteAddr, NewAddr};
 use netlink_arena::rtnetlink::bridge_vlan::{
     AddBridgeVlans, DelBridgeVlans, MAX_VLANS_PER_REQUEST,
 };
@@ -55,6 +58,31 @@ fn link_requests_check_names() {
     assert!(rejected(&NewLink::new(&long).bridge()));
     assert!(rejected(&NewLink::new(&long).dummy()));
     assert!(rejected(&NewLink::new("lo\0x").vlan(1, 10)));
+}
+
+#[test]
+fn addr_prefix_len_limits() {
+    let v4: IpAddr = Ipv4Addr::new(192, 0, 2, 1).into();
+    let v6: IpAddr = Ipv6Addr::LOCALHOST.into();
+    for (address, max) in [(v4, 32), (v6, 128)] {
+        for prefix_len in [0, max] {
+            writes(&NewAddr::new(1, address, prefix_len));
+            writes(&DeleteAddr {
+                index: 1,
+                address,
+                prefix_len,
+            });
+        }
+        let prefix_len = max + 1;
+        assert!(rejected(&NewAddr::new(1, address, prefix_len)));
+        assert!(rejected(&DeleteAddr {
+            index: 1,
+            address,
+            prefix_len
+        }));
+    }
+    // An IPv6 length is not a valid IPv4 one.
+    assert!(rejected(&NewAddr::new(1, v4, 64)));
 }
 
 #[test]
